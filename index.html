@@ -102,9 +102,6 @@
   const overlay = document.getElementById('overlay');
   const startBtn = document.getElementById('startBtn');
 
-  let W = 540;
-  let H = 900;
-
     // --- WEB AUDIO API SYNTHESIZER (NO EXTERNAL FILES NEEDED) ---
   let audioCtx = null;
   let noiseBuffer = null;
@@ -273,13 +270,27 @@
     }
   }
 
+  const BASE_W = 540;
+  const BASE_H = 900;
+  let W = BASE_W;
+  let H = BASE_H;
+  let viewScale = 1;
+
   function resize() {
-    const maxW = Math.min(window.innerWidth, 560);
-    const maxH = window.innerHeight;
-    canvas.width = maxW;
-    canvas.height = maxH;
-    W = canvas.width;
-    H = canvas.height;
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    // Berechnet den Skalierungsfaktor, damit 540x900 komplett ins Fenster passt
+    viewScale = Math.min(winW / BASE_W, winH / BASE_H);
+
+    // Logische Auflösung bleibt immer identisch (kein Zoom-Effekt am Handy!)
+    canvas.width = BASE_W;
+    canvas.height = BASE_H;
+    W = BASE_W;
+    H = BASE_H;
+
+    // Sichtbare CSS-Größe an den Bildschirm anpassen
+    canvas.style.width = Math.floor(BASE_W * viewScale) + 'px';
+    canvas.style.height = Math.floor(BASE_H * viewScale) + 'px';
   }
   window.addEventListener('resize', resize);
   resize();
@@ -358,10 +369,23 @@
     playSound('toggle');
     updateHUD();
   }
-  manifoldBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+  let lastToggleTime = 0;
+  function handleManifoldToggle(e) {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    // Verhindert Doppel-Auslösung (touchstart + click direkt hintereinander)
+    const now = performance.now();
+    if (now - lastToggleTime < 150) return;
+    lastToggleTime = now;
+
     toggleManifoldMode();
-  });
+  }
+
+  // Reagiert sofort auf einen zweiten Finger (Multi-Touch), während der Joystick gehalten wird
+  manifoldBtn.addEventListener('touchstart', handleManifoldToggle, { passive: false });
+  manifoldBtn.addEventListener('click', handleManifoldToggle);
 
   // Dynamic Touch Joystick (bottom-left area)
   const joystick = {
@@ -381,8 +405,8 @@
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       const rect = canvas.getBoundingClientRect();
-      const tx = t.clientX - rect.left;
-      const ty = t.clientY - rect.top;
+      const tx = (t.clientX - rect.left) / viewScale;
+      const ty = (t.clientY - rect.top) / viewScale;
 
       if (!joystick.active && tx < W * 0.65 && ty > H * 0.45) {
         joystick.active = true;
@@ -677,7 +701,7 @@
         life: 4.8,
         maxLife: 4.8,
         isHot,
-        dmg: 36 * dmgMult,
+        dmg: 42 * dmgMult,
         steamTimer: 0
       });
       if (isLv4Lying && manifolds.length > 0) {
@@ -693,7 +717,7 @@
             life: 4.2,
             maxLife: 4.2,
             isHot,
-            dmg: 26 * dmgMult,
+            dmg: 31 * dmgMult,
             steamTimer: 0
           });
         });
@@ -711,7 +735,7 @@
           vy: -560,
           r: 5 * sizeMult,
           len: 24 * sizeMult,
-          dmg: 19 * dmgMult,
+          dmg: 23 * dmgMult,
           isHot
         });
       } else if (player.weapon === 'steam') {
@@ -729,7 +753,7 @@
             growRate: (isHot ? 36 : 26) * sizeMult,
             life: 0.72,
             maxLife: 0.72,
-            dmg: 15 * dmgMult,
+            dmg: 18 * dmgMult,
             isHot
           });
         }
@@ -744,7 +768,7 @@
           wobbleFreq: 4.0 + Math.random() * 5.5,
           wobbleForce: 85 + Math.random() * 90,
           r: (8.5 + Math.random() * 2.5) * sizeMult,
-          dmg: 23 * dmgMult,
+          dmg: 35 * dmgMult,
           isHot
         });
       }
@@ -870,7 +894,7 @@
   function throwWrench(worker) {
     playSound('wrench');
     const angle = Math.atan2(player.y - worker.y, player.x - worker.x);
-    const spd = 273; // 30% faster than v0.1 (was 210)
+    const spd = 210; // 30% faster than v0.1 (was 210)
     enemyProjectiles.push({
       x: worker.x,
       y: worker.y,
@@ -1262,7 +1286,7 @@
         if (e.fireTimer <= 0) {
           e.fireTimer = 1.0;
           const angle = Math.atan2(player.y - e.y, player.x - e.x);
-          const spd = 235;
+          const spd = 190;
           enemyProjectiles.push({
             type: 'slag',
             x: e.x,
@@ -1394,7 +1418,7 @@
         if (boss.phase === 1) {
           boss.attackTimer -= dt;
           if (boss.attackTimer <= 0) {
-            boss.attackTimer = 1.15;
+            boss.attackTimer = 1.35;
             for (let s = -1; s <= 1; s++) {
               const baseAngle = Math.atan2(player.y - boss.y, player.x - boss.x);
               const angle = baseAngle + s * 0.22;
@@ -1419,7 +1443,7 @@
         if (boss.phase === 2) {
           boss.attackTimer -= dt;
           if (boss.attackTimer <= 0) {
-            boss.attackTimer = 0.7;
+            boss.attackTimer = 1.1;
             const angle = Math.atan2(player.y - boss.y, player.x - boss.x);
             for (let s = -1; s <= 1; s += 2) {
               enemyProjectiles.push({
@@ -1460,7 +1484,7 @@
         if (boss.phase === 3) {
           boss.attackTimer -= dt;
           if (boss.attackTimer <= 0) {
-            boss.attackTimer = 0.55;
+            boss.attackTimer = 0.7;
             // Hurls heavy hardware parts / monitors & hot slag directly at TCU
             const angle = Math.atan2(player.y - boss.y, player.x - boss.x);
             const spread = (Math.random() - 0.5) * 0.28;
