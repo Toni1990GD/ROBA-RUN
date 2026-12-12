@@ -427,8 +427,8 @@
       const t = e.changedTouches[i];
       if (joystick.active && t.identifier === joystick.touchId) {
         const rect = canvas.getBoundingClientRect();
-        const tx = t.clientX - rect.left;
-        const ty = t.clientY - rect.top;
+      const tx = (t.clientX - rect.left) / viewScale;
+      const ty = (t.clientY - rect.top) / viewScale;
         joystick.currX = tx;
         joystick.currY = ty;
 
