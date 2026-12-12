@@ -1,0 +1,2670 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ROBA-RUN</title>
+  <style>
+    * {box-sizing: border-box;margin: 0;padding: 0;user-select: none;-webkit-user-select: none;touch-action: none;}
+    html, body {width: 100%;height: 100%;background: #14171a;
+      overflow: hidden;
+      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #f0f4f8;
+      
+    }
+    #gameContainer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas {
+      display: block;
+      background: #484d52;
+      box-shadow: 0 0 40px rgba(0,0,0,0.7);
+    }
+    #hud {position: absolute;top: 12px;left: 50%;transform: translateX(-50%);width: min(96vw, 540px);
+      display: flex;justify-content: space-between;align-items: center;background: rgba(20, 24, 28, 0.88);
+      border: 1px solid #3a4149;border-radius: 10px;padding: 8px 14px;pointer-events: none;z-index: 10;font-size: 13px;}
+    .hud-group {display: flex;flex-direction: column;gap: 3px;}
+    .hud-label {font-size: 10px;text-transform: uppercase;letter-spacing: 0.08em;color: #9aa5b1;}
+    .hud-val {font-weight: 700;font-size: 14px;color: #38bdf8;}
+    #hpBarWrap {width: 110px;height: 10px;background: #272c32;border-radius: 5px;overflow: hidden;border: 1px solid #475569;}
+    #hpBar {width: 100%;height: 100%;background: linear-gradient(90deg, #22c55e, #4ade80);transition: width 0.15s ease;}
+    #manifoldBtn {position: absolute;right: 22px;bottom: 26px;z-index: 15;background: rgba(24, 30, 38, 0.9);
+      border: 2px solid #38bdf8;color: #e0f2fe;border-radius: 14px;padding: 12px 16px;font-size: 13px;
+      font-weight: 700;cursor: pointer;display: flex;flex-direction: column;align-items: center;gap: 2px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);transition: transform 0.1s ease, background 0.15s ease;}
+    #manifoldBtn:active {transform: scale(0.95);}
+    #manifoldBtn.disabled {opacity: 0.45;border-color: #64748b;color: #94a3b8;}
+    #manifoldBtn span.sub {font-size: 10px;font-weight: 500;color: #94a3b8;}
+    #overlay {position: absolute;inset: 0;background: rgba(15, 19, 24, 0.86);display: flex;flex-direction: column;justify-content: center;align-items: center;text-align: center;padding: 24px;z-index: 25;}
+    #overlay h1 {font-size: 32px;letter-spacing: 0.04em;color: #38bdf8;margin-bottom: 8px;}
+    #overlay p {max-width: 420px;color: #cbd5e1;font-size: 14px;line-height: 1.5;margin-bottom: 20px;}
+    #startBtn {background: #0284c7;color: #fff;border: none;padding: 14px 32px;font-size: 16px;font-weight: 700;border-radius: 10px;cursor: pointer;box-shadow: 0 6px 20px rgba(2, 132, 199, 0.45);}
+    #startBtn:hover {background: #0369a1;}
+      
+  </style>
+</head>
+<body>
+<div id="gameContainer">
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div class="hud-group">
+      <span class="hud-label">Integrität</span>
+      <div id="hpBarWrap"><div id="hpBar"></div></div>
+    </div>
+    <div class="hud-group">
+      <span class="hud-label">Modus</span>
+      <span class="hud-val" id="hudWeapon">WASSER</span>
+    </div>
+    <div class="hud-group">
+      <span class="hud-label">Temp / Lv</span>
+      <span class="hud-val" id="hudTemp">65°C (Lv.0)</span>
+    </div>
+    <div class="hud-group">
+      <span class="hud-label">Score</span>
+      <span class="hud-val" id="hudScore">0</span>
+    </div>
+  </div>
+
+  <button id="manifoldBtn" class="disabled" title="Leertaste oder Tippen">
+    <span id="manifoldState">VERTEILER: STEHEND</span>
+    <span class="sub">[LEERTASTE / TIPPEN]</span>
+  </button>
+
+  <div id="overlay">
+    <h1>ROBA-RUN</h1>
+    <p>
+      Fliehe durch die Fabrikhalle!<br><br>
+      <strong>PC:</strong> WASD zum Steuern, LEERTASTE für Verteiler-Position.<br>
+      <strong>Mobile:</strong> Links unten ziehen (Joystick), rechts unten Verteiler umschalten.<br><br>
+      Weiche Paletten & Kisten aus und besieg Robamat Techniker für Upgrades!
+    </p>
+    <button id="startBtn">FLUCHT STARTEN</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  const hpBar = document.getElementById('hpBar');
+  const hudWeapon = document.getElementById('hudWeapon');
+  const hudTemp = document.getElementById('hudTemp');
+  const hudScore = document.getElementById('hudScore');
+  const manifoldBtn = document.getElementById('manifoldBtn');
+  const manifoldState = document.getElementById('manifoldState');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+
+  let W = 540;
+  let H = 900;
+
+    // --- WEB AUDIO API SYNTHESIZER (NO EXTERNAL FILES NEEDED) ---
+  let audioCtx = null;
+  let noiseBuffer = null;
+
+  function initAudio() {
+    if (!audioCtx) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContext();
+      // Create 1 second of white noise for water, steam, and impact sounds
+      const bufferSize = audioCtx.sampleRate;
+      noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        output[i] = Math.random() * 2 - 1;
+      }
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function playSound(type) {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const now = audioCtx.currentTime;
+
+    if (type === 'water') {
+      // Short pressurized water jet burst (bandpass noise)
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1100, now);
+      filter.frequency.exponentialRampToValueAtTime(550, now + 0.08);
+      filter.Q.value = 2.0;
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+      src.connect(filter).connect(gain).connect(audioCtx.destination);
+      src.start(now);
+      src.stop(now + 0.08);
+    } else if (type === 'steam') {
+      // Longer hissing steam release (highpass noise)
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(2200, now);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      src.connect(filter).connect(gain).connect(audioCtx.destination);
+      src.start(now);
+      src.stop(now + 0.22);
+    } else if (type === 'puddle') {
+      // Low splash sound
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(90, now + 0.14);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.14);
+    } else if (type === 'bubble') {
+      // Rising water bubble bloop
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(680, now + 0.09);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    } else if (type === 'wrench') {
+      // Metallic clank / whoosh when worker throws wrench
+      const osc = audioCtx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.12);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } else if (type === 'hit') {
+      // Heavy metallic impact when TCU takes damage
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(135, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.25);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } else if (type === 'crate') {
+      // Wooden crate/pallet smash
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(650, now);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+      src.connect(filter).connect(gain).connect(audioCtx.destination);
+      src.start(now);
+      src.stop(now + 0.18);
+    } else if (type === 'pickup') {
+      // Positive two-tone industrial chime
+      [523.25, 783.99].forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.13, now + idx * 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.18);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(now + idx * 0.08);
+        osc.stop(now + idx * 0.08 + 0.18);
+      });
+    } else if (type === 'toggle') {
+      // Pneumatic valve click when toggling manifold standing/lying
+      const osc = audioCtx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.06);
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.06);
+    } else if (type === 'gameover') {
+      // Descending alarm siren for "BUS-STÖRUNG"
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.linearRampToValueAtTime(95, now + 0.65);
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.65);
+    }
+  }
+
+  function resize() {
+    const maxW = Math.min(window.innerWidth, 560);
+    const maxH = window.innerHeight;
+    canvas.width = maxW;
+    canvas.height = maxH;
+    W = canvas.width;
+    H = canvas.height;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // --- GAME STATE ---
+  let running = false;
+  let lastTime = 0;
+  let score = 0;
+  let scrollSpeed = 165; // px/sec (floor moves bottom -> top)
+
+  const WEAPON_NAMES = {
+    water: 'WASSER',
+    steam: 'DAMPF',
+    puddle: 'PFÜTZE',
+    bubble: 'BLASEN'
+  };
+
+  const player = {
+    x: W / 2,
+    y: H * 0.78,
+    w: 35, // ~20% narrower than v0.1 (was 44)
+    h: 64,
+    hp: 100,
+    maxHp: 100,
+    speed: 235,
+    fireRateLevel: 0,
+    speedLevel: 0,
+    damageLevel: 0, // 0 = base, 1 = hot water/steam, 2 = 1 manifold, 3 = 2 manifolds, 4 = enhanced manifolds
+    manifoldMode: 'standing', // 'standing' | 'lying'
+    weapon: 'water',
+    fireTimer: 0,
+    invulnTimer: 0
+  };
+
+  // Entities
+  let floorDetails = [];
+  let hallColumns = [];
+  let obstacles = []; // Pallets & crates scrolling from bottom
+  let puddles = [];
+  let projectiles = [];
+  let enemyProjectiles = [];
+  let enemies = [];
+  let powerups = [];
+  let particles = [];
+
+  let workerSpawnTimer = 1.2;
+  let forkliftSpawnTimer = 3.5;
+  let obstacleSpawnTimer = 4.5;
+  let elapsedTime = 0; // Tracks total run time in seconds
+  let cranes = [];     // Overhead hall cranes dropping crates
+  let fallingCrates = []; // Crates falling from the crane toward floor targets
+
+  let crucibleSpawnTimer = 8.0;
+  let craneSpawnTimer = 6.5;
+  let boss = null;
+  let bossSpawned = false;
+  let bossDefeated = false;
+
+  // --- INPUT HANDLING (WASD + Dynamic Mobile Joystick) ---
+  const keys = {};
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      toggleManifoldMode();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    keys[e.key.toLowerCase()] = false;
+  });
+
+  function toggleManifoldMode() {
+    if (!running) return;
+    player.manifoldMode = player.manifoldMode === 'standing' ? 'lying' : 'standing';
+    playSound('toggle');
+    updateHUD();
+  }
+  manifoldBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleManifoldMode();
+  });
+
+  // Dynamic Touch Joystick (bottom-left area)
+  const joystick = {
+    active: false,
+    touchId: null,
+    originX: 95,
+    originY: H - 95,
+    currX: 95,
+    currY: H - 95,
+    maxRadius: 55,
+    deadzone: 10,
+    dx: 0,
+    dy: 0
+  };
+
+  canvas.addEventListener('touchstart', (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const rect = canvas.getBoundingClientRect();
+      const tx = t.clientX - rect.left;
+      const ty = t.clientY - rect.top;
+
+      if (!joystick.active && tx < W * 0.65 && ty > H * 0.45) {
+        joystick.active = true;
+        joystick.touchId = t.identifier;
+        joystick.originX = tx;
+        joystick.originY = ty;
+        joystick.currX = tx;
+        joystick.currY = ty;
+        joystick.dx = 0;
+        joystick.dy = 0;
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (joystick.active && t.identifier === joystick.touchId) {
+        const rect = canvas.getBoundingClientRect();
+        const tx = t.clientX - rect.left;
+        const ty = t.clientY - rect.top;
+        joystick.currX = tx;
+        joystick.currY = ty;
+
+        const vx = tx - joystick.originX;
+        const vy = ty - joystick.originY;
+        const dist = Math.hypot(vx, vy);
+
+        if (dist < joystick.deadzone) {
+          joystick.dx = 0;
+          joystick.dy = 0;
+        } else {
+          const clamped = Math.min(dist, joystick.maxRadius);
+          const norm = (clamped - joystick.deadzone) / (joystick.maxRadius - joystick.deadzone);
+          joystick.dx = (vx / dist) * norm;
+          joystick.dy = (vy / dist) * norm;
+        }
+      }
+    }
+  }, { passive: false });
+
+  function endTouch(e) {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (joystick.active && t.identifier === joystick.touchId) {
+        joystick.active = false;
+        joystick.touchId = null;
+        joystick.dx = 0;
+        joystick.dy = 0;
+      }
+    }
+  }
+  canvas.addEventListener('touchend', endTouch);
+  canvas.addEventListener('touchcancel', endTouch);
+  // --- FACTORY FLOOR & HALL DETAILS (Scrolling bottom -> top) ---
+  function initFloor() {
+    floorDetails = [];
+    hallColumns = [];
+    for (let i = 0; i < 32; i++) {
+      spawnFloorDetail(Math.random() * H);
+    }
+    for (let y = 0; y <= H + 260; y += 260) {
+      hallColumns.push({ y });
+    }
+  }
+
+  function spawnFloorDetail(yPos = H + 40) {
+    const r = Math.random();
+    if (r < 0.30) {
+      // Oil stain
+      floorDetails.push({
+        type: 'oil',
+        x: 34 + Math.random() * (W - 68),
+        y: yPos,
+        rx: 10 + Math.random() * 18,
+        ry: 7 + Math.random() * 13,
+        rot: Math.random() * Math.PI,
+        alpha: 0.14 + Math.random() * 0.12
+      });
+    } else if (r < 0.86) {
+      // Concrete hairline crack
+      const pts = [{ x: 0, y: 0 }];
+      let cx = 0, cy = 0;
+      const segs = 3 + Math.floor(Math.random() * 4);
+      for (let s = 0; s < segs; s++) {
+        cx += (Math.random() - 0.5) * 18;
+        cy += 6 + Math.random() * 12;
+        pts.push({ x: cx, y: cy });
+      }
+      floorDetails.push({
+        type: 'crack',
+        x: 30 + Math.random() * (W - 60),
+        y: yPos,
+        pts,
+        alpha: 0.18 + Math.random() * 0.14
+      });
+    } else {
+      // Floor drainage grate / inspection cover
+      floorDetails.push({
+        type: 'grate',
+        x: 50 + Math.random() * (W - 100),
+        y: yPos,
+        w: 34,
+        h: 22
+      });
+    }
+  }
+
+  // Generate organic irregular puddle polygon points
+  function createPuddleShape(rx, ry) {
+    const pts = [];
+    const steps = 14;
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const jitter = 0.78 + Math.random() * 0.42;
+      pts.push({
+        x: Math.cos(a) * rx * jitter,
+        y: Math.sin(a) * ry * jitter
+      });
+    }
+    return pts;
+  }
+
+  // --- RESET / START ---
+  function resetGame() {
+    score = 0;
+    player.x = W / 2;
+    player.y = H * 0.78;
+    player.hp = 100;
+    player.maxHp = 100;
+    player.speed = 235;
+    player.fireRateLevel = 0;
+    player.speedLevel = 0;
+    player.damageLevel = 0;
+    player.manifoldMode = 'standing';
+    player.weapon = 'water';
+    player.fireTimer = 0;
+    player.invulnTimer = 0;
+
+    obstacles = [];
+    puddles = [];
+    projectiles = [];
+    enemyProjectiles = [];
+    enemies = [];
+    powerups = [];
+    particles = [];
+
+    workerSpawnTimer = 0.8;
+    forkliftSpawnTimer = 3.0;
+    obstacleSpawnTimer = 4.0;
+    elapsedTime = 0;
+    cranes = [];
+    fallingCrates = [];
+    crucibleSpawnTimer = 6.0;
+    craneSpawnTimer = 6.5;
+    boss = null;
+    bossSpawned = false;
+    bossDefeated = false;
+
+    initFloor();
+    updateHUD();
+  }
+
+  startBtn.addEventListener('click', () => {
+    initAudio();
+    overlay.style.display = 'none';
+    resetGame();
+    running = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  });
+
+  function updateHUD() {
+    const hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
+    hpBar.style.width = hpPct + '%';
+    hpBar.style.background = hpPct > 40
+      ? 'linear-gradient(90deg, #22c55e, #4ade80)'
+      : 'linear-gradient(90deg, #ef4444, #f87171)';
+
+    hudWeapon.textContent = WEAPON_NAMES[player.weapon];
+    const tempVal = 65 + player.damageLevel * 22;
+    hudTemp.textContent = `${tempVal}°C (Lv.${player.damageLevel})`;
+    hudScore.textContent = score;
+
+    if (player.damageLevel >= 2) {
+      manifoldBtn.classList.remove('disabled');
+    } else {
+      manifoldBtn.classList.add('disabled');
+    }
+    manifoldState.textContent = player.manifoldMode === 'standing'
+      ? 'VERTEILER: STEHEND'
+      : 'VERTEILER: LIEGEND';
+  }
+
+  // --- WEAPON & FIRING LOGIC ---
+  function getFireInterval() {
+    // Base fire rate reduced by 20% (interval increased by 1.25x)
+    const base = {
+      water: 0.30,
+      steam: 0.425,
+      puddle: 1.18,
+      bubble: 0.45
+    }[player.weapon];
+    return base * Math.pow(0.87, player.fireRateLevel);
+  }
+
+  function getManifoldPositions() {
+    const list = [];
+    const hasLeft = player.damageLevel >= 2;
+    const hasRight = player.damageLevel >= 3;
+
+    if (player.manifoldMode === 'standing') {
+      // Mounted upright directly to the sides of the TCU
+      if (hasLeft) {
+        list.push({ x: player.x - player.w / 2 - 8, y: player.y - 4, side: -1, w: 14, h: 34 });
+      }
+      if (hasRight) {
+        list.push({ x: player.x + player.w / 2 + 8, y: player.y - 4, side: 1, w: 14, h: 34 });
+      }
+    } else {
+      // Lying horizontally beside the TCU
+      // Inner edge keeps the exact same gap (~13px) from TCU side as before
+      const gap = 13;
+      const lyingW = 36;
+      if (hasLeft) {
+        list.push({
+          x: player.x - player.w / 2 - gap - lyingW / 2,
+          y: player.y + 4,
+          side: -1,
+          w: lyingW,
+          h: 22
+        });
+      }
+      if (hasRight) {
+        list.push({
+          x: player.x + player.w / 2 + gap + lyingW / 2,
+          y: player.y + 4,
+          side: 1,
+          w: lyingW,
+          h: 22
+        });
+      }
+    }
+    return list;
+  }
+
+    function fireWeapons() {
+    playSound(player.weapon);
+    const isHot = player.damageLevel >= 1;
+    const isLv4Standing = player.damageLevel >= 4 && player.manifoldMode === 'standing';
+    const isLv4Lying = player.damageLevel >= 4 && player.manifoldMode === 'lying';
+
+    const sizeMult = isLv4Standing ? 1.55 : 1.0;
+    const dmgMult = (1 + player.damageLevel * 0.28) * (isLv4Standing ? 1.45 : 1.0);
+
+    // Build nozzle list: main TCU nozzle + manifold nozzles
+    const nozzles = [{ x: player.x, y: player.y - player.h / 2 - 6, isMain: true }];
+    const manifolds = getManifoldPositions();
+
+    manifolds.forEach(m => {
+      if (player.manifoldMode === 'standing') {
+        const inwardShift = -m.side * 5;
+        nozzles.push({ x: m.x + inwardShift, y: m.y - m.h / 2 - 4, isMain: false });
+      } else {
+        // Niro section bounds (mirrored for right manifold so control box is always on the outside)
+        const boxW = 11;
+        const niroLeft = m.side === -1 ? (m.x - m.w / 2 + boxW) : (m.x - m.w / 2);
+        const niroW = m.w - boxW;
+        const nozzleY = m.y - m.h / 2 - 2;
+
+        if (isLv4Lying) {
+          // Two shots spaced further apart on the upper small circuit ports
+          nozzles.push({ x: niroLeft -2, y: nozzleY, isMain: false });
+          nozzles.push({ x: niroLeft + niroW +2, y: nozzleY, isMain: false });
+        } else {
+          const outerPos = m.side === -1 ? (niroLeft + 2) : (niroLeft + niroW - 2);
+          nozzles.push({ x: outerPos, y: nozzleY, isMain: false });
+        }
+      }
+    });
+
+    if (player.weapon === 'puddle') {
+      const rx = 32 * sizeMult;
+      const ry = 48 * sizeMult;
+      puddles.push({
+        x: player.x,
+        y: player.y + 16,
+        rx,
+        ry,
+        shape: createPuddleShape(rx, ry),
+        life: 4.8,
+        maxLife: 4.8,
+        isHot,
+        dmg: 36 * dmgMult,
+        steamTimer: 0
+      });
+      if (isLv4Lying && manifolds.length > 0) {
+        manifolds.forEach(m => {
+          const mrx = 22;
+          const mry = 34;
+          puddles.push({
+            x: m.x,
+            y: m.y + 14,
+            rx: mrx,
+            ry: mry,
+            shape: createPuddleShape(mrx, mry),
+            life: 4.2,
+            maxLife: 4.2,
+            isHot,
+            dmg: 26 * dmgMult,
+            steamTimer: 0
+          });
+        });
+      }
+      return;
+    }
+
+    nozzles.forEach((n) => {
+      if (player.weapon === 'water') {
+        projectiles.push({
+          type: 'water',
+          x: n.x,
+          y: n.y,
+          vx: 0,
+          vy: -560,
+          r: 5 * sizeMult,
+          len: 24 * sizeMult,
+          dmg: 19 * dmgMult,
+          isHot
+        });
+      } else if (player.weapon === 'steam') {
+        const spreadCount = isHot ? 3 : 2;
+        for (let s = 0; s < spreadCount; s++) {
+          const angle = -Math.PI / 2 + (s - (spreadCount - 1) / 2) * 0.16;
+          const spd = 280 + Math.random() * 40;
+          projectiles.push({
+            type: 'steam',
+            x: n.x,
+            y: n.y,
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
+            r: (isHot ? 14 : 10) * sizeMult,
+            growRate: (isHot ? 36 : 26) * sizeMult,
+            life: 0.72,
+            maxLife: 0.72,
+            dmg: 15 * dmgMult,
+            isHot
+          });
+        }
+      } else if (player.weapon === 'bubble') {
+        projectiles.push({
+          type: 'bubble',
+          x: n.x,
+          y: n.y,
+          vx: (Math.random() - 0.5) * 75,
+          vy: -(225 + Math.random() * 55),
+          wobblePhase: Math.random() * Math.PI * 2,
+          wobbleFreq: 4.0 + Math.random() * 5.5,
+          wobbleForce: 85 + Math.random() * 90,
+          r: (8.5 + Math.random() * 2.5) * sizeMult,
+          dmg: 23 * dmgMult,
+          isHot
+        });
+      }
+    });
+  }
+
+  // --- OBSTACLE & ENEMY SPAWNING ---
+  function spawnObstacle() {
+    const isCrate = Math.random() < 0.5;
+    const w = isCrate ? 44 : 52;
+    const h = isCrate ? 44 : 40;
+    const x = 55 + Math.random() * (W - 110);
+    obstacles.push({
+      type: isCrate ? 'crate' : 'pallet',
+      x,
+      y: H + 45, // Spawns at bottom and scrolls upward with floor
+      w,
+      h
+    });
+  }
+
+  function spawnWorker() {
+    const isRareBlue = Math.random() < 0.26;
+    const fromLeft = Math.random() < 0.5;
+    const startX = fromLeft ? -25 : W + 25;
+    const startY = 70 + Math.random() * (H * 0.35);
+
+    const targetX = W * 0.2 + Math.random() * (W * 0.6);
+    const targetY = H * 0.36 + Math.random() * (H * 0.18);
+
+    enemies.push({
+      type: 'worker',
+      isRare: isRareBlue,
+      x: startX,
+      y: startY,
+      w: 32,
+      h: 42,
+      hp: isRareBlue ? 55 : 32,
+      maxHp: isRareBlue ? 55 : 32,
+      speed: 135,
+      state: 'toFirstSpot',
+      targetX,
+      targetY,
+      timer: 0,
+      hasWrench: true,
+      exitX: targetX < W / 2 ? -40 : W + 40,
+      exitY: 50 + Math.random() * 140
+    });
+  }
+
+  function spawnForklift() {
+    const laneX = 65 + Math.random() * (W - 130);
+    enemies.push({
+      type: 'forklift',
+      x: laneX,
+      y: -70,
+      w: 52,
+      h: 74,
+      hp: 110,
+      maxHp: 110,
+      state: 'positioning',
+      timer: 0,
+      wheelAngle: 0
+    });
+  }
+  // 1. Crucible Transporter (spawns only after 60s, moves slowly horizontally & shoots 1x/sec)
+  function spawnCrucibleTransporter() {
+    const fromLeft = Math.random() < 0.5;
+    const laneY = 85 + Math.random() * 110;
+    enemies.push({
+      type: 'crucible',
+      x: fromLeft ? -55 : W + 55,
+      y: laneY,
+      w: 62,
+      h: 48,
+      hp: 265,
+      maxHp: 265,
+      vx: fromLeft ? 58 : -58, // Slow horizontal crossing
+      fireTimer: 1.0,
+      glowPhase: 0
+    });
+  }
+
+  // 2. Overhead Hall Crane (telegraphs via floor shadow & drops crates onto TCU)
+  function spawnHallCrane() {
+    const targetX = Math.max(55, Math.min(W - 55, player.x + (Math.random() - 0.5) * 40));
+    const targetY = Math.max(H * 0.42, Math.min(H - 65, player.y + (Math.random() - 0.5) * 30));
+
+    cranes.push({
+      x: targetX,
+      y: -40,
+      targetY: targetY - 55,
+      dropX: targetX,
+      dropY: targetY,
+      state: 'approaching', // 'approaching' -> 'telegraph' -> 'retracting'
+      timer: 1.25,          // Shadow warning duration before drop
+      hasDropped: false
+    });
+  }
+  // --- END BOSS: LONG-HAIRED SPS PROGRAMMER ---
+  function spawnProgrammerBoss() {
+    bossSpawned = true;
+    boss = {
+      x: W / 2,
+      y: -90,
+      targetY: 175,
+      w: 118,
+      h: 68,
+      hp: 11400,
+      maxHp: 11400,
+      vx: 75,
+      phase: 1, // 1 = Code-Salven, 2 = Profinet-Laser & Kaffee, 3 = Wut-Modus + normale Gegner
+      attackTimer: 1.5,
+      secondaryTimer: 3.0,
+      beamActive: false,
+      beamTimer: 0,
+      beamOffsetX: 0,
+      hairPhase: 0
+    };
+    if (typeof playSound === 'function') playSound('gameover'); // Kurzer Alarm-Ton beim Auftritt
+  }
+
+  function throwWrench(worker) {
+    playSound('wrench');
+    const angle = Math.atan2(player.y - worker.y, player.x - worker.x);
+    const spd = 273; // 30% faster than v0.1 (was 210)
+    enemyProjectiles.push({
+      x: worker.x,
+      y: worker.y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      rot: 0,
+      rotSpeed: 10.5,
+      r: 10
+    });
+  }
+
+  function dropBubblePickup(x, y) {
+    const isWeaponDrop = Math.random() < 0.45;
+    let kind;
+    if (isWeaponDrop) {
+      const others = ['water', 'steam', 'puddle', 'bubble'].filter(w => w !== player.weapon);
+      kind = others[Math.floor(Math.random() * others.length)];
+    } else {
+      const stats = ['firerate', 'speed', 'damage'];
+      kind = stats[Math.floor(Math.random() * stats.length)];
+    }
+    powerups.push({
+      x,
+      y,
+      r: 20,
+      vy: 68,
+      wobble: Math.random() * Math.PI * 2,
+      kind
+    });
+  }
+
+  function applyPickup(p) {
+    playSound('pickup');
+    score += 150;
+    if (p.kind === 'firerate') {
+      player.fireRateLevel = Math.min(8, player.fireRateLevel + 1);
+    } else if (p.kind === 'speed') {
+      player.speedLevel = Math.min(8, player.speedLevel + 1);
+      player.speed += 24;
+    } else if (p.kind === 'damage') {
+      player.damageLevel = Math.min(4, player.damageLevel + 1);
+    } else {
+      player.weapon = p.kind;
+    }
+    spawnBurst(p.x, p.y, '#38bdf8', 14);
+    updateHUD();
+  }
+
+  function spawnBurst(x, y, color, count = 10) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 40 + Math.random() * 130;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        r: 2 + Math.random() * 3.5,
+        life: 0.35 + Math.random() * 0.25,
+        maxLife: 0.6,
+        color
+      });
+    }
+  }
+  // --- UPDATE LOOP ---
+  function update(dt) {
+    // Scroll floor details upward (bottom -> top)
+    for (let i = floorDetails.length - 1; i >= 0; i--) {
+      floorDetails[i].y -= scrollSpeed * dt;
+      if (floorDetails[i].y < -60) {
+        floorDetails.splice(i, 1);
+        spawnFloorDetail(H + 40);
+      }
+    }
+
+    // Scroll hall pillars
+    for (const col of hallColumns) {
+      col.y -= scrollSpeed * dt;
+      if (col.y < -80) col.y += (Math.ceil(H / 260) + 1) * 260;
+    }
+
+    // Spawn rare floor obstacles (crates & pallets from bottom)
+    obstacleSpawnTimer -= dt;
+    if (obstacleSpawnTimer <= 0) {
+      spawnObstacle();
+      obstacleSpawnTimer = 5.5 + Math.random() * 4.5;
+    }
+    elapsedTime += dt;
+     // Spawn regular enemies when no boss is active OR when boss reaches Phase 3
+    const allowRegularSpawns = !boss || boss.phase === 3;
+
+    if (allowRegularSpawns) {
+      obstacleSpawnTimer -= dt;
+      if (obstacleSpawnTimer <= 0) {
+        spawnObstacle();
+        obstacleSpawnTimer = 5.5 + Math.random() * 4.5;
+      }
+
+      if (elapsedTime >= 60) {
+        crucibleSpawnTimer -= dt;
+        if (crucibleSpawnTimer <= 0) {
+          spawnCrucibleTransporter();
+          crucibleSpawnTimer = Math.max(8.5, 13.0 - (elapsedTime - 60) * 0.03);
+        }
+      }
+
+      craneSpawnTimer -= dt;
+      if (craneSpawnTimer <= 0) {
+        spawnHallCrane();
+        craneSpawnTimer = Math.max(5.5, 9.5 - score * 0.00025);
+      }
+
+      workerSpawnTimer -= dt;
+      if (workerSpawnTimer <= 0) {
+        spawnWorker();
+        workerSpawnTimer = Math.max(1.2, 2.5 - score * 0.00025);
+      }
+
+      forkliftSpawnTimer -= dt;
+      if (forkliftSpawnTimer <= 0) {
+        spawnForklift();
+        forkliftSpawnTimer = Math.max(2.6, 5.2 - score * 0.0003);
+      }
+    }
+
+    // Trigger Programmer Boss at 90 seconds (1:30 min)
+    if (!bossSpawned && elapsedTime >= 90) {
+      spawnProgrammerBoss();
+    }
+    // Player movement
+    let moveX = 0;
+    let moveY = 0;
+    if (keys['a'] || keys['arrowleft']) moveX -= 1;
+    if (keys['d'] || keys['arrowright']) moveX += 1;
+    if (keys['w'] || keys['arrowup']) moveY -= 1;
+    if (keys['s'] || keys['arrowdown']) moveY += 1;
+
+    if (joystick.active) {
+      moveX = joystick.dx;
+      moveY = joystick.dy;
+    } else if (moveX !== 0 || moveY !== 0) {
+      const len = Math.hypot(moveX, moveY);
+      moveX /= len;
+      moveY /= len;
+    }
+
+    player.x += moveX * player.speed * dt;
+    player.y += moveY * player.speed * dt;
+
+    const extraSide = player.damageLevel >= 2 ? (player.manifoldMode === 'lying' ? 52 : 24) : 14;
+    const marginX = player.w / 2 + extraSide;
+    player.x = Math.max(marginX, Math.min(W - marginX, player.x));
+    player.y = Math.max(H * 0.35, Math.min(H - player.h / 2 - 18, player.y));
+
+    if (player.invulnTimer > 0) player.invulnTimer -= dt;
+
+    // Update obstacles (crates & pallets scrolling upward with floor)
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const obs = obstacles[i];
+      obs.y -= scrollSpeed * dt;
+
+      // TCU collision: damages TCU and destroys obstacle
+      if (Math.abs(obs.x - player.x) < (obs.w + player.w) * 0.46 &&
+          Math.abs(obs.y - player.y) < (obs.h + player.h) * 0.46) {
+        damagePlayer(18);
+        spawnBurst(obs.x, obs.y, '#d97706', 16);
+        playSound('crate');
+        obstacles.splice(i, 1);
+        continue;
+      }
+
+      if (obs.y < -60) {
+        obstacles.splice(i, 1);
+      }
+    }
+
+    // Auto-fire
+    player.fireTimer -= dt;
+    if (player.fireTimer <= 0) {
+      fireWeapons();
+      player.fireTimer = getFireInterval();
+    }
+
+    // Update steaming water puddles
+    for (let i = puddles.length - 1; i >= 0; i--) {
+      const pud = puddles[i];
+      pud.y -= scrollSpeed * dt;
+      pud.life -= dt;
+      pud.steamTimer -= dt;
+
+      if (pud.steamTimer <= 0) {
+        pud.steamTimer = pud.isHot ? 0.07 : 0.17;
+        particles.push({
+          x: pud.x + (Math.random() - 0.5) * pud.rx * 1.2,
+          y: pud.y + (Math.random() - 0.5) * pud.ry * 1.1,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -30 - Math.random() * 22,
+          r: pud.isHot ? 7.5 : 5,
+          life: 0.55,
+          maxLife: 0.55,
+          color: 'rgba(241, 245, 249, 0.58)'
+        });
+      }
+
+      if (pud.life <= 0 || pud.y < -70) {
+        puddles.splice(i, 1);
+      }
+    }
+
+    // Update player projectiles
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const pr = projectiles[i];
+      if (pr.type === 'water') {
+        pr.y += pr.vy * dt;
+      } else if (pr.type === 'steam') {
+        pr.x += pr.vx * dt;
+        pr.y += pr.vy * dt;
+        pr.r += pr.growRate * dt;
+        pr.life -= dt;
+        if (pr.life <= 0) {
+          projectiles.splice(i, 1);
+          continue;
+        }
+      } else if (pr.type === 'bubble') {
+        pr.y += pr.vy * dt;
+        pr.wobblePhase += pr.wobbleFreq * dt;
+        pr.vx += Math.sin(pr.wobblePhase) * pr.wobbleForce * dt;
+        pr.vx *= 0.96;
+        pr.x += pr.vx * dt;
+      }
+
+      if (pr.y < -50 || pr.x < -50 || pr.x > W + 50) {
+        projectiles.splice(i, 1);
+      }
+    }
+
+    // Spawn enemies
+    workerSpawnTimer -= dt;
+    if (workerSpawnTimer <= 0) {
+      spawnWorker();
+      workerSpawnTimer = Math.max(1.2, 2.5 - score * 0.00025);
+    }
+
+    // Update enemies
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+
+      let slowMult = 1.0;
+      for (const pud of puddles) {
+        const dx = (e.x - pud.x) / pud.rx;
+        const dy = (e.y - pud.y) / pud.ry;
+        if (dx * dx + dy * dy <= 1.15) {
+          slowMult = 0.45;
+          e.hp -= pud.dmg * dt;
+        }
+      }
+
+      if (e.type === 'worker') {
+        let moveTargetX = null;
+        let moveTargetY = null;
+
+        if (e.state === 'toFirstSpot') {
+          moveTargetX = e.targetX;
+          moveTargetY = e.targetY;
+          if (Math.hypot(moveTargetX - e.x, moveTargetY - e.y) < 6) {
+            e.state = 'aim1';
+            e.timer = 0.55;
+          }
+        } else if (e.state === 'aim1') {
+          e.timer -= dt;
+          if (e.timer <= 0) {
+            throwWrench(e);
+            if (e.isRare) {
+              e.state = 'toSecondSpot';
+              e.targetX = W * 0.18 + Math.random() * (W * 0.64);
+              e.targetY = Math.min(player.y - 65, H * 0.68 + Math.random() * (H * 0.12));
+              e.targetY = Math.max(H * 0.52, e.targetY);
+            } else {
+              e.hasWrench = false;
+              e.state = 'leaving';
+              e.exitX = e.x < W / 2 ? -40 : W + 40;
+              e.exitY = 40 + Math.random() * 140;
+            }
+          }
+        } else if (e.state === 'toSecondSpot') {
+          moveTargetX = e.targetX;
+          moveTargetY = e.targetY;
+          if (Math.hypot(moveTargetX - e.x, moveTargetY - e.y) < 6) {
+            e.state = 'aim2';
+            e.timer = 0.5;
+          }
+        } else if (e.state === 'aim2') {
+          e.timer -= dt;
+          if (e.timer <= 0) {
+            throwWrench(e);
+            e.hasWrench = false;
+            e.state = 'leaving';
+            e.exitX = e.x < W / 2 ? -40 : W + 40;
+            e.exitY = 40 + Math.random() * 140;
+          }
+        } else if (e.state === 'leaving') {
+          moveTargetX = e.exitX;
+          moveTargetY = e.exitY;
+          if (Math.hypot(moveTargetX - e.x, moveTargetY - e.y) < 10 || e.x < -35 || e.x > W + 35) {
+            enemies.splice(i, 1);
+            continue;
+          }
+        }
+
+        // Move worker while being blocked / deflected by crates & pallets
+        if (moveTargetX !== null) {
+          const spd = e.state === 'leaving' ? e.speed * 1.15 : e.speed;
+          const dx = moveTargetX - e.x;
+          const dy = moveTargetY - e.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          let stepX = (dx / dist) * spd * slowMult * dt;
+          let stepY = (dy / dist) * spd * slowMult * dt;
+
+          for (const obs of obstacles) {
+            const nextX = e.x + stepX;
+            const nextY = e.y + stepY;
+            if (Math.abs(nextX - obs.x) < (e.w + obs.w) * 0.5 &&
+                Math.abs(nextY - obs.y) < (e.h + obs.h) * 0.5) {
+              stepY = -scrollSpeed * dt;
+              stepX = (e.x < obs.x ? -1 : 1) * spd * 0.7 * dt;
+              break;
+            }
+          }
+          e.x += stepX;
+          e.y += stepY;
+        }
+      } else if (e.type === 'forklift') {
+        e.wheelAngle += dt * 10;
+        const desiredDistFromBottom = (H - player.y) + player.h * 0.5 + e.h * 0.5 + player.h * 0.5;
+        const desiredY = Math.max(75, H - desiredDistFromBottom);
+
+        // Forklifts smash through crates & pallets on contact
+        for (let oi = obstacles.length - 1; oi >= 0; oi--) {
+          const obs = obstacles[oi];
+          if (Math.abs(e.x - obs.x) < (e.w + obs.w) * 0.5 &&
+              Math.abs(e.y - obs.y) < (e.h + obs.h) * 0.5) {
+            spawnBurst(obs.x, obs.y, '#d97706', 14);
+            playSound('crate');
+            obstacles.splice(oi, 1);
+          }
+        }
+
+        if (e.state === 'positioning') {
+          const dx = player.x - e.x;
+          const dy = desiredY - e.y;
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 170 * slowMult * dt);
+          e.y += Math.sign(dy) * Math.min(Math.abs(dy), 185 * slowMult * dt);
+
+          if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+            e.state = 'locking';
+            e.timer = 1.0;
+          }
+        } else if (e.state === 'locking') {
+          e.y = desiredY;
+          e.timer -= dt;
+          if (e.timer <= 0) {
+            e.state = 'charging';
+          }
+        } else if (e.state === 'charging') {
+          e.y += 520 * slowMult * dt;
+
+          if (Math.abs(e.x - player.x) < (e.w + player.w) * 0.44 &&
+              Math.abs(e.y - player.y) < (e.h + player.h) * 0.44) {
+            damagePlayer(24);
+            e.y = 70 + Math.random() * (H * 0.16);
+            e.state = 'recovering';
+            e.timer = 2.0;
+          } else if (e.y > H + 80) {
+            enemies.splice(i, 1);
+            continue;
+          }
+        } else if (e.state === 'recovering') {
+          e.timer -= dt;
+          if (e.timer <= 0) {
+            e.state = 'positioning';
+          }
+        }
+      } else if (e.type === 'crucible') {
+        e.glowPhase += dt * 5;
+        e.x += e.vx * slowMult * dt;
+
+        // Fire 1 molten projectile per second toward TCU
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0) {
+          e.fireTimer = 1.0;
+          const angle = Math.atan2(player.y - e.y, player.x - e.x);
+          const spd = 235;
+          enemyProjectiles.push({
+            type: 'slag',
+            x: e.x,
+            y: e.y + 10,
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
+            rot: 0,
+            rotSpeed: 4,
+            r: 8
+          });
+          if (typeof playSound === 'function') playSound('puddle');
+        }
+
+        // Exit once crossed to the opposite side
+        if ((e.vx > 0 && e.x > W + 70) || (e.vx < 0 && e.x < -70)) {
+          enemies.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Projectile hit detection
+      for (let j = projectiles.length - 1; j >= 0; j--) {
+        const pr = projectiles[j];
+        const hitR = pr.r + e.w * 0.45;
+        if (Math.abs(pr.x - e.x) < hitR && Math.abs(pr.y - e.y) < hitR + (pr.len || 0) * 0.4) {
+          e.hp -= pr.dmg;
+          spawnBurst(pr.x, pr.y, pr.isHot ? '#e0f2fe' : '#7dd3fc', 4);
+          if (pr.type !== 'steam') {
+            projectiles.splice(j, 1);
+          } else {
+            pr.dmg *= 0.6;
+          }
+          if (e.hp <= 0) break;
+        }
+      }
+
+      if (e.hp <= 0) {
+        score += e.type === 'forklift' ? 250 : (e.isRare ? 200 : 100);
+        spawnBurst(e.x, e.y, '#facc15', 16);
+        // ONLY rare blue-helmet workers drop power-ups
+        if (e.type === 'worker' && e.isRare) {
+          dropBubblePickup(e.x, e.y);
+        }
+        enemies.splice(i, 1);
+        updateHUD();
+      }
+    }
+      // Update Overhead Hall Cranes
+    for (let i = cranes.length - 1; i >= 0; i--) {
+      const c = cranes[i];
+      if (c.state === 'approaching') {
+        c.y += 260 * dt;
+        if (c.y >= c.targetY) {
+          c.y = c.targetY;
+          c.state = 'telegraph';
+        }
+      } else if (c.state === 'telegraph') {
+        c.timer -= dt;
+        if (c.timer <= 0 && !c.hasDropped) {
+          c.hasDropped = true;
+          c.state = 'retracting';
+          fallingCrates.push({
+            x: c.dropX,
+            y: c.y + 20,
+            targetY: c.dropY,
+            vy: 380,
+            w: 42,
+            h: 42
+          });
+        }
+      } else if (c.state === 'retracting') {
+        c.y -= 240 * dt;
+        if (c.y < -60) {
+          cranes.splice(i, 1);
+        }
+      }
+    }
+
+    // Update Falling Crates (shatter upon floor impact)
+    for (let i = fallingCrates.length - 1; i >= 0; i--) {
+      const fc = fallingCrates[i];
+      fc.y += fc.vy * dt;
+
+      if (fc.y >= fc.targetY) {
+        // Impact on floor: crate breaks apart immediately
+        spawnBurst(fc.x, fc.targetY, '#d97706', 18);
+        if (typeof playSound === 'function') playSound('crate');
+
+        // Damage TCU if inside impact zone
+        if (Math.abs(fc.x - player.x) < (fc.w + player.w) * 0.5 &&
+            Math.abs(fc.targetY - player.y) < (fc.h + player.h) * 0.5) {
+          damagePlayer(22);
+        }
+        fallingCrates.splice(i, 1);
+      }
+    }
+   // Update Programmer Boss
+    if (boss) {
+      boss.hairPhase += dt * 6;
+
+      // Enter from top
+      if (boss.y < boss.targetY) {
+        boss.y += 85 * dt;
+      } else {
+        // Horizontal patrol
+        const speedMult = boss.phase === 3 ? 1.65 : (boss.phase === 2 ? 1.25 : 1.0);
+        boss.x += boss.vx * speedMult * dt;
+        if (boss.x < boss.w / 2 + 24) {
+          boss.x = boss.w / 2 + 24;
+          boss.vx = Math.abs(boss.vx);
+        } else if (boss.x > W - boss.w / 2 - 24) {
+          boss.x = W - boss.w / 2 - 24;
+          boss.vx = -Math.abs(boss.vx);
+        }
+
+        // Phase transitions based on HP
+        const hpPct = boss.hp / boss.maxHp;
+        if (hpPct <= 0.35 && boss.phase < 3) {
+          boss.phase = 3;
+          boss.beamActive = false;
+          spawnBurst(boss.x, boss.y, '#ef4444', 28);
+          if (typeof playSound === 'function') playSound('gameover');
+        } else if (hpPct <= 0.70 && boss.phase < 2) {
+          boss.phase = 2;
+          spawnBurst(boss.x, boss.y, '#38bdf8', 20);
+        }
+
+        // Phase 1: Pure damage 0/1 binary code volleys
+        if (boss.phase === 1) {
+          boss.attackTimer -= dt;
+          if (boss.attackTimer <= 0) {
+            boss.attackTimer = 1.15;
+            for (let s = -1; s <= 1; s++) {
+              const baseAngle = Math.atan2(player.y - boss.y, player.x - boss.x);
+              const angle = baseAngle + s * 0.22;
+              const spd = 245;
+              enemyProjectiles.push({
+                type: 'code',
+                bit: Math.random() < 0.5 ? '0' : '1',
+                x: boss.x + s * 22,
+                y: boss.y + 26,
+                vx: Math.cos(angle) * spd,
+                vy: Math.sin(angle) * spd,
+                rot: 0,
+                rotSpeed: 0,
+                r: 9
+              });
+            }
+            if (typeof playSound === 'function') playSound('wrench');
+          }
+        }
+
+        // Phase 2: Profinet Data-Laser + faster Code bursts
+        if (boss.phase === 2) {
+          boss.attackTimer -= dt;
+          if (boss.attackTimer <= 0) {
+            boss.attackTimer = 0.7;
+            const angle = Math.atan2(player.y - boss.y, player.x - boss.x);
+            for (let s = -1; s <= 1; s += 2) {
+              enemyProjectiles.push({
+                type: 'code',
+                bit: Math.random() < 0.5 ? '0' : '1',
+                x: boss.x + s * 30,
+                y: boss.y + 26,
+                vx: Math.cos(angle + s * 0.14) * 265,
+                vy: Math.sin(angle + s * 0.14) * 265,
+                rot: 0,
+                rotSpeed: 0,
+                r: 9
+              });
+            }
+          }
+
+          boss.secondaryTimer -= dt;
+          if (!boss.beamActive && boss.secondaryTimer <= 0) {
+            boss.beamActive = true;
+            boss.beamTimer = 1.5;
+            boss.beamOffsetX = (Math.random() - 0.5) * 40;
+            if (typeof playSound === 'function') playSound('steam');
+          }
+          if (boss.beamActive) {
+            boss.beamTimer -= dt;
+            const beamX = boss.x + boss.beamOffsetX;
+            if (Math.abs(player.x - beamX) < player.w * 0.45 + 10) {
+              damagePlayer(20);
+            }
+            if (boss.beamTimer <= 0) {
+              boss.beamActive = false;
+              boss.secondaryTimer = 2.6;
+            }
+          }
+        }
+
+        // Phase 3: Programmer gives up hacking -> tries to smash/destroy TCU + all enemies spawn again
+        if (boss.phase === 3) {
+          boss.attackTimer -= dt;
+          if (boss.attackTimer <= 0) {
+            boss.attackTimer = 0.55;
+            // Hurls heavy hardware parts / monitors & hot slag directly at TCU
+            const angle = Math.atan2(player.y - boss.y, player.x - boss.x);
+            const spread = (Math.random() - 0.5) * 0.28;
+            const spd = 295;
+            enemyProjectiles.push({
+              type: 'slag',
+              x: boss.x + (Math.random() - 0.5) * 60,
+              y: boss.y + 24,
+              vx: Math.cos(angle + spread) * spd,
+              vy: Math.sin(angle + spread) * spd,
+              rot: 0,
+              rotSpeed: 6,
+              r: 10
+            });
+            if (typeof playSound === 'function') playSound('puddle');
+          }
+        }
+      }
+
+      // Check puddle damage against boss
+      for (const pud of puddles) {
+        const dx = (boss.x - pud.x) / (pud.rx + boss.w * 0.35);
+        const dy = (boss.y - pud.y) / (pud.ry + boss.h * 0.35);
+        if (dx * dx + dy * dy <= 1.0) {
+          boss.hp -= pud.dmg * dt;
+        }
+      }
+
+      // Check player projectile hits against boss
+      for (let j = projectiles.length - 1; j >= 0; j--) {
+        const pr = projectiles[j];
+        if (Math.abs(pr.x - boss.x) < boss.w * 0.48 + pr.r &&
+            Math.abs(pr.y - boss.y) < boss.h * 0.48 + pr.r) {
+          boss.hp -= pr.dmg;
+          spawnBurst(pr.x, pr.y, pr.isHot ? '#e0f2fe' : '#38bdf8', 4);
+          if (pr.type !== 'steam') {
+            projectiles.splice(j, 1);
+          } else {
+            pr.dmg *= 0.6;
+          }
+        }
+      }
+
+      // Boss defeated!
+      if (boss.hp <= 0) {
+        score += 2500;
+        bossDefeated = true;
+        spawnBurst(boss.x, boss.y, '#facc15', 35);
+        spawnBurst(boss.x - 30, boss.y, '#38bdf8', 25);
+        spawnBurst(boss.x + 30, boss.y, '#ef4444', 25);
+        if (typeof playSound === 'function') playSound('pickup');
+
+        // Drop 3 power-up bubbles as reward
+        dropBubblePickup(boss.x - 36, boss.y);
+        dropBubblePickup(boss.x, boss.y + 10);
+        dropBubblePickup(boss.x + 36, boss.y);
+
+        boss = null;
+        updateHUD();
+      }
+    }
+
+    // Update enemy wrenches
+    for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+      const ep = enemyProjectiles[i];
+      ep.x += ep.vx * dt;
+      ep.y += ep.vy * dt;
+      ep.rot += ep.rotSpeed * dt;
+
+      if (Math.hypot(ep.x - player.x, ep.y - player.y) < ep.r + player.w * 0.4) {
+        damagePlayer(14);
+        spawnBurst(ep.x, ep.y, '#ef4444', 8);
+        enemyProjectiles.splice(i, 1);
+        continue;
+      }
+
+      if (ep.x < -40 || ep.x > W + 40 || ep.y < -40 || ep.y > H + 40) {
+        enemyProjectiles.splice(i, 1);
+      }
+    }
+
+    // Update powerup bubbles
+    for (let i = powerups.length - 1; i >= 0; i--) {
+      const p = powerups[i];
+      p.y += p.vy * dt;
+      p.wobble += dt * 3;
+      p.x += Math.sin(p.wobble) * 18 * dt;
+
+      if (Math.hypot(p.x - player.x, p.y - player.y) < p.r + player.w * 0.55) {
+        applyPickup(p);
+        powerups.splice(i, 1);
+        continue;
+      }
+
+      if (p.y > H + 40) {
+        powerups.splice(i, 1);
+      }
+    }
+
+    // Update particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  function damagePlayer(amount) {
+    if (player.invulnTimer > 0) return;
+    player.hp = Math.max(0, player.hp - amount);
+    player.invulnTimer = 0.65;
+    playSound(player.hp <= 0 ? 'gameover' : 'hit');
+    updateHUD();
+
+    if (player.hp <= 0) {
+      running = false;
+      overlay.style.display = 'flex';
+      overlay.querySelector('h1').textContent = 'GAME OVER';
+      overlay.querySelector('p').innerHTML = `Du wurdest gestoppt.<br><br><strong>Erreichter Score: ${score}</strong>`;
+      startBtn.textContent = 'NOCHMAL FLIEHEN';
+    }
+  }
+  // --- DRAWING FUNCTIONS ---
+
+  function drawFloor() {
+    // Solid uniform industrial concrete floor
+    ctx.fillStyle = '#52575d';
+    ctx.fillRect(0, 0, W, H);
+
+    // Side factory walls with cable trays, yellow safety stripes & steel pillars
+    ctx.fillStyle = '#2f343a';
+    ctx.fillRect(0, 0, 18, H);
+    ctx.fillRect(W - 18, 0, 18, H);
+
+    // Thin safety warning line along floor edges
+    ctx.fillStyle = 'rgba(234, 179, 8, 0.35)';
+    ctx.fillRect(18, 0, 4, H);
+    ctx.fillRect(W - 22, 0, 4, H);
+
+    // Overhead / side industrial pipes along walls
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(6, 0, 4, H);
+    ctx.fillRect(W - 10, 0, 4, H);
+
+    // Scrolling steel H-beam pillars along the walls
+    for (const col of hallColumns) {
+      ctx.fillStyle = '#1e2227';
+      ctx.fillRect(0, col.y - 16, 22, 32);
+      ctx.fillRect(W - 22, col.y - 16, 22, 32);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(3, col.y - 12, 14, 24);
+      ctx.fillRect(W - 17, col.y - 12, 14, 24);
+    }
+
+    // Scrolling cracks, oil stains, and floor drainage grates
+    for (const d of floorDetails) {
+      if (d.type === 'oil') {
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.rot);
+        ctx.fillStyle = `rgba(24, 26, 29, ${d.alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, d.rx, d.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (d.type === 'grate') {
+        ctx.save();
+        ctx.translate(d.x - d.w / 2, d.y - d.h / 2);
+        ctx.fillStyle = 'rgba(30, 34, 38, 0.45)';
+        ctx.fillRect(0, 0, d.w, d.h);
+        ctx.strokeStyle = 'rgba(71, 85, 105, 0.5)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, 0, d.w, d.h);
+        for (let gx = 4; gx < d.w - 2; gx += 5) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 2);
+          ctx.lineTo(gx, d.h - 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else {
+        ctx.strokeStyle = `rgba(32, 35, 39, ${d.alpha})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(d.x + d.pts[0].x, d.y + d.pts[0].y);
+        for (let k = 1; k < d.pts.length; k++) {
+          ctx.lineTo(d.x + d.pts[k].x, d.y + d.pts[k].y);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  function drawObstacles() {
+    for (const obs of obstacles) {
+      ctx.save();
+      ctx.translate(obs.x - obs.w / 2, obs.y - obs.h / 2);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillRect(3, 5, obs.w, obs.h);
+
+      if (obs.type === 'pallet') {
+        // Wooden euro-pallet
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(0, 0, obs.w, obs.h);
+        // Top wooden slats
+        ctx.fillStyle = '#b45309';
+        for (let sy = 2; sy < obs.h - 2; sy += 8) {
+          ctx.fillRect(1, sy, obs.w - 2, 5);
+        }
+        // Support blocks
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(3, 2, 7, obs.h - 4);
+        ctx.fillRect(obs.w / 2 - 3.5, 2, 7, obs.h - 4);
+        ctx.fillRect(obs.w - 10, 2, 7, obs.h - 4);
+      } else {
+        // Wooden transport crate with diagonal brace
+        ctx.fillStyle = '#b45309';
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(0, 0, obs.w, obs.h);
+        ctx.strokeRect(0, 0, obs.w, obs.h);
+
+        // Inner recessed panel & cross brace
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(5, 5, obs.w - 10, obs.h - 10);
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(5, 5);
+        ctx.lineTo(obs.w - 5, obs.h - 5);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawPuddles() {
+    for (const pud of puddles) {
+      const alpha = Math.min(1, pud.life / 0.8) * 0.76;
+      const pts = pud.shape;
+      if (!pts || pts.length < 3) continue;
+
+      ctx.save();
+      ctx.translate(pud.x, pud.y);
+
+      // Organic smooth puddle silhouette
+      ctx.beginPath();
+      const firstMidX = (pts[0].x + pts[pts.length - 1].x) / 2;
+      const firstMidY = (pts[0].y + pts[pts.length - 1].y) / 2;
+      ctx.moveTo(firstMidX, firstMidY);
+      for (let i = 0; i < pts.length; i++) {
+        const next = pts[(i + 1) % pts.length];
+        const midX = (pts[i].x + next.x) / 2;
+        const midY = (pts[i].y + next.y) / 2;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+      }
+      ctx.closePath();
+
+      // Hot water looks brighter ice-cyan/white instead of fire-orange
+      ctx.fillStyle = pud.isHot
+        ? `rgba(186, 230, 253, ${alpha * 0.65})`
+        : `rgba(56, 189, 248, ${alpha * 0.55})`;
+      ctx.fill();
+
+      ctx.strokeStyle = pud.isHot
+        ? `rgba(255, 255, 255, ${alpha * 0.9})`
+        : `rgba(186, 230, 253, ${alpha * 0.8})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Inner water shimmer
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.3})`;
+      ctx.beginPath();
+      ctx.ellipse(-pud.rx * 0.18, -pud.ry * 0.22, pud.rx * 0.28, pud.ry * 0.32, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  // Draw Distributor Manifolds
+  function drawManifolds() {
+    const manifolds = getManifoldPositions();
+    if (manifolds.length === 0) return;
+
+    manifolds.forEach(m => {
+      const mw = m.w;
+      const mh = m.h;
+
+      if (player.manifoldMode === 'standing') {
+        // Standing upright attached directly to the side of the TCU (mirrored for right side)
+        ctx.save();
+        ctx.translate(m.x - mw / 2, m.y - mh / 2);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(2, 3, mw, mh);
+
+        const boxW = 5;
+        const boxX = m.side === -1 ? 0 : mw - boxW;
+        const niroX = m.side === -1 ? boxW : 0;
+        const niroW = mw - boxW;
+
+        // Anthracite side control box on outer edge + white front door
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(boxX, 0, boxW, mh);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(boxX + 1, mh * 0.52, boxW - 2, mh * 0.44);
+
+        // Brushed Niro stainless steel housing on inner edge
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(niroX, 0, niroW, mh);
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(0, 0, mw, mh);
+
+        // Small circuit ports on top of the Niro section
+        ctx.fillStyle = '#e2e8f0';
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 0.8;
+        ctx.fillRect(niroX + 2, -3, 2.5, 3);
+        ctx.fillRect(niroX + niroW - 4.5, -3, 2.5, 3);
+
+        ctx.restore();
+      } else {
+        // Lying horizontally beside TCU, connected via curved hose to lower rear of TCU
+        const rearX = player.x + m.side * (player.w * 0.32);
+        const rearY = player.y - player.h * 0.35;
+
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(rearX, rearY);
+        ctx.bezierCurveTo(
+          rearX + m.side * 16, rearY - 12,
+          m.x, m.y + 18,
+          m.x, m.y + 10
+        );
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(m.x - mw / 2, m.y - mh / 2);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.fillRect(2, 4, mw, mh);
+
+        // Control box is ALWAYS on the outside (left for left manifold, right for right manifold)
+        const boxW = 11;
+        const boxX = m.side === -1 ? 0 : mw - boxW;
+        const niroX = m.side === -1 ? boxW : 0;
+        const niroW = mw - boxW;
+
+        // Anthracite housing with white front door
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(boxX, 0, boxW, mh);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(boxX + 1.5, mh * 0.45, boxW - 3, mh * 0.5);
+
+        // Brushed Niro stainless steel manifold block
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(niroX, 0, niroW, mh);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(niroX + 2, 2, niroW - 4, mh * 0.4);
+
+        // Outer border
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(0, 0, mw, mh);
+
+        // row of small circuit ports at the TOP edge
+        ctx.fillStyle = '#e2e8f0';
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 0.7;
+        for (let vx = niroX + 2.5; vx <= niroX + niroW - 4.5; vx += 4.2) {
+          ctx.fillRect(vx, -3.5, 2.5, 3.5);
+          ctx.strokeRect(vx, -3.5, 2.5, 3.5);
+        }
+
+        ctx.restore();
+      }
+    });
+  }
+
+
+  // Draw Thermocast 2511
+  function drawPlayerTCU() {
+    if (player.invulnTimer > 0 && Math.floor(player.invulnTimer * 16) % 2 === 0) {
+      return;
+    }
+
+    drawManifolds();
+
+    const x = player.x;
+    const y = player.y;
+    const w = player.w; // 35
+    const h = player.h; // 64
+    const topH = 34;
+    const frontH = h - topH;
+
+    ctx.save();
+    ctx.translate(x - w / 2, y - h / 2);
+
+    // Ground drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(3, 5, w, h);
+
+    // 1. SINGLE CENTRAL REAR PIPE NOZZLE
+    ctx.fillStyle = '#64748b';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(w / 2 - 3.5, -7, 7, 9);
+    ctx.strokeRect(w / 2 - 3.5, -7, 7, 9);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(w / 2 - 4.5, -8, 9, 3);
+
+    // 2. TOP LID (Anthracite metal outer frame + white lid panel)
+    ctx.fillStyle = '#2b3036';
+    ctx.fillRect(0, 0, w, topH);
+    ctx.strokeStyle = '#181b1f';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0, 0, w, topH);
+
+    // White inner lid panel
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(3.5, 4, w - 7, topH - 7);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(3.5, 4, w - 7, topH - 7);
+
+    // 3. FORESHORTENED FRONT FACE
+    const fy = topH;
+    ctx.fillStyle = '#2b3036';
+    ctx.fillRect(0, fy, w, frontH);
+    ctx.fillStyle = '#d1d5db';
+    ctx.fillRect(2.5, fy, w - 5, frontH - 1);
+
+    // Control unit
+    const ctrlW = 12;
+    const ctrlH = 14;
+    const ctrlX = (w - ctrlW) / 2;
+    const ctrlY = fy + 2;
+    ctx.fillStyle = '#374151';
+    ctx.fillRect(ctrlX, ctrlY, ctrlW, ctrlH);
+
+    // Glowing cyan/white display screen
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(ctrlX + 1.5, ctrlY + 2, ctrlW - 3, 5);
+    ctx.fillStyle = player.damageLevel >= 1 ? '#e0f2fe' : '#22d3ee';
+    ctx.fillRect(ctrlX + 2.5, ctrlY + 3, ctrlW - 5, 3);
+
+    // Tiny keypad dots below display
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillRect(ctrlX + 2.5, ctrlY + 9, 2.5, 3);
+    ctx.fillRect(ctrlX + 7, ctrlY + 9, 2.5, 3);
+
+    // Red main rotary switch below control unit
+    const swX = ctrlX + 1;
+    const swY = ctrlY + ctrlH + 2;
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(swX, swY, 5.5, 5.5);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(swX + 1.2, swY + 1.2, 3, 3);
+
+    // Round metallic cylinder keyhole lock at bottom left of front door
+    const lockX = 6.5;
+    const lockY = fy + frontH - 5;
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(lockX, lockY, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(lockX - 0.5, lockY - 1.3, 1, 2.6);
+
+    ctx.restore();
+  }
+
+  function drawProjectiles() {
+    for (const pr of projectiles) {
+      if (pr.type === 'water') {
+        // Straight vertical high-pressure water jet (hot = bright white-cyan superheated water)
+        const grad = ctx.createLinearGradient(pr.x, pr.y - pr.len, pr.x, pr.y + pr.len * 0.4);
+        if (pr.isHot) {
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.5, '#7dd3fc');
+          grad.addColorStop(1, 'rgba(224, 242, 254, 0.25)');
+        } else {
+          grad.addColorStop(0, '#e0f2fe');
+          grad.addColorStop(0.5, '#38bdf8');
+          grad.addColorStop(1, 'rgba(2, 132, 199, 0.2)');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(pr.x - pr.r, pr.y - pr.len * 0.6, pr.r * 2, pr.len, pr.r);
+        ctx.fill();
+      } else if (pr.type === 'steam') {
+        const alpha = (pr.life / pr.maxLife) * (pr.isHot ? 0.82 : 0.52);
+        ctx.fillStyle = pr.isHot
+          ? `rgba(248, 250, 252, ${alpha})`
+          : `rgba(226, 232, 240, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pr.type === 'bubble') {
+        ctx.save();
+        ctx.translate(pr.x, pr.y);
+        // Hot bubbles look shimmering bright white-aqua instead of orange
+        ctx.fillStyle = pr.isHot
+          ? 'rgba(224, 242, 254, 0.48)'
+          : 'rgba(56, 189, 248, 0.35)';
+        ctx.strokeStyle = pr.isHot ? '#ffffff' : '#bae6fd';
+        ctx.lineWidth = pr.isHot ? 2.4 : 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, pr.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(-pr.r * 0.32, -pr.r * 0.32, pr.r * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawWrenchShape(x, y, rot, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.2;
+
+    ctx.fillRect(-2.2, -9, 4.4, 18);
+    ctx.strokeRect(-2.2, -9, 4.4, 18);
+
+    ctx.beginPath();
+    ctx.arc(0, -10, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#52575d';
+    ctx.fillRect(-2, -15, 4, 5);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.arc(0, 10, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#52575d';
+    ctx.fillRect(-2, 10, 4, 5);
+
+    ctx.restore();
+  }
+  function drawWorker(w) {
+    ctx.save();
+    ctx.translate(w.x, w.y);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 18, 13, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Work trousers / legs
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(-9, 4, 7, 14);
+    ctx.fillRect(2, 4, 7, 14);
+
+    // High-vis work jacket
+    ctx.fillStyle = w.isRare ? '#0284c7' : '#ea580c';
+    ctx.beginPath();
+    ctx.roundRect(-13, -10, 26, 17, 5);
+    ctx.fill();
+
+    // Reflective stripes
+    if (w.isRare) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-12, -4, 24, 5.5);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 4.2px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ROBAMAT', 0, -1.2);
+    } else {
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-12, -3, 24, 3);
+    }
+
+    // Arms
+    ctx.fillStyle = w.isRare ? '#0369a1' : '#c2410c';
+    ctx.fillRect(-17, -8, 5, 13);
+    ctx.fillRect(12, -8, 5, 13);
+
+    // Visible wrench in right hand before throwing
+    if (w.hasWrench) {
+      drawWrenchShape(16, 4, -0.4, 0.85);
+    }
+
+    // Head & Safety Helmet (Yellow for regular, Blue for rare power-up carrier)
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath();
+    ctx.arc(0, -14, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = w.isRare ? '#2563eb' : '#facc15';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, -16, 9, Math.PI, 0);
+    ctx.lineTo(11, -15);
+    ctx.lineTo(-11, -15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Detailed Forklift matching TCU detail level
+  function drawForklift(f) {
+    ctx.save();
+    ctx.translate(f.x, f.y);
+
+    const w = f.w;
+    const h = f.h;
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(-w / 2 + 4, -h / 2 + 6, w, h);
+
+    // 4 Rubber Tires
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(-w / 2 - 4, -h / 2 + 12, 5, 16);
+    ctx.fillRect(w / 2 - 1, -h / 2 + 12, 5, 16);
+    ctx.fillRect(-w / 2 - 4, h / 2 - 36, 5, 18);
+    ctx.fillRect(w / 2 - 1, h / 2 - 36, 5, 18);
+
+    // Main Industrial Yellow Chassis & Counterweight
+    ctx.fillStyle = '#eab308';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2 + 2, -h / 2, w - 4, h - 22, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rear Counterweight grille & hazard stripes
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-w / 2 + 7, -h / 2 + 4, w - 14, 10);
+    ctx.fillStyle = '#18181b';
+    for (let sx = -w / 2 + 10; sx < w / 2 - 10; sx += 6) {
+      ctx.fillRect(sx, -h / 2 + 6, 3, 6);
+    }
+
+    // Overhead Driver Cage / Roof Frame
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-w / 2 + 7, -h / 2 + 17, w - 14, 24);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-w / 2 + 7, -h / 2 + 17, w - 14, 24);
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + 14, -h / 2 + 17);
+    ctx.lineTo(-w / 2 + 14, -h / 2 + 41);
+    ctx.moveTo(w / 2 - 14, -h / 2 + 17);
+    ctx.lineTo(w / 2 - 14, -h / 2 + 41);
+    ctx.stroke();
+
+    // Flashing Amber Beacon Light on roof
+    const flash = Math.sin(performance.now() * 0.015) > 0;
+    ctx.fillStyle = flash ? '#f97316' : '#7c2d12';
+    ctx.beginPath();
+    ctx.arc(0, -h / 2 + 21, 4, 0, Math.PI * 2);
+    ctx.fill();
+    if (flash) {
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.35)';
+      ctx.beginPath();
+      ctx.arc(0, -h / 2 + 21, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Front Lift Mast
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-w / 2 + 6, h / 2 - 25, 6, 8);
+    ctx.fillRect(w / 2 - 12, h / 2 - 25, 6, 8);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-w / 2 + 4, h / 2 - 21, w - 8, 5);
+
+    // Two Steel Forks pointing downward
+    ctx.fillStyle = '#94a3b8';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(-w / 2 + 9, h / 2 - 16, 6, 22);
+    ctx.strokeRect(-w / 2 + 9, h / 2 - 16, 6, 22);
+    ctx.fillRect(w / 2 - 15, h / 2 - 16, 6, 22);
+    ctx.strokeRect(w / 2 - 15, h / 2 - 16, 6, 22);
+
+    // Warning lock indicator when charging
+    if (f.state === 'locking') {
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-w / 2 - 4, -h / 2 - 4, w + 8, h + 12);
+    }
+
+    ctx.restore();
+  }
+   // Draw Crucible Transporter (heavy industrial carrier with glowing molten aluminum pot)
+  function drawCrucibleTransporter(c) {
+    ctx.save();
+    ctx.translate(c.x, c.y);
+
+    const w = c.w;
+    const h = c.h;
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(-w / 2 + 4, -h / 2 + 6, w, h);
+
+    // Heavy steel bogie chassis
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2 + 6, w, h - 10, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Hazard stripes along lower bumper
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(-w / 2 + 4, h / 2 - 10, w - 8, 5);
+
+    // Side trunnion brackets holding the crucible
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-w / 2 + 4, -10, 8, 20);
+    ctx.fillRect(w / 2 - 12, -10, 8, 20);
+
+    // Large central Crucible Pot
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing molten metal pool inside crucible
+    const pulse = 0.85 + Math.sin(c.glowPhase) * 0.15;
+    const grad = ctx.createRadialGradient(0, 0, 3, 0, 0, 15 * pulse);
+    grad.addColorStop(0, '#fef08a');
+    grad.addColorStop(0.55, '#f97316');
+    grad.addColorStop(1, '#b91c1c');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // HP bar above transporter
+    const hpRatio = Math.max(0, c.hp / c.maxHp);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-20, -h / 2 - 4, 40, 4);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(-20, -h / 2 - 4, 40 * hpRatio, 4);
+
+    ctx.restore();
+  }
+
+  // Draw Overhead Hall Crane & Floor Drop Shadow Warning
+  function drawCranesAndFallingCrates() {
+    // 1. Floor warning shadows first (underneath TCU & enemies)
+    for (const c of cranes) {
+      if (c.state === 'approaching' || c.state === 'telegraph') {
+        const progress = c.state === 'telegraph' ? (1 - c.timer / 1.25) : 0.15;
+        const size = 44 * (0.65 + progress * 0.35);
+
+        ctx.save();
+        ctx.translate(c.dropX, c.dropY);
+        ctx.fillStyle = `rgba(15, 23, 42, ${0.22 + progress * 0.32})`;
+        ctx.fillRect(-size / 2, -size / 2, size, size);
+
+        // Pulsing red/amber warning border
+        ctx.strokeStyle = c.state === 'telegraph' ? 'rgba(239, 68, 68, 0.85)' : 'rgba(234, 179, 8, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(-size / 2, -size / 2, size, size);
+        ctx.restore();
+      }
+    }
+
+    // 2. Falling crates in mid-air
+    for (const fc of fallingCrates) {
+      const distLeft = Math.max(0, fc.targetY - fc.y);
+      const scale = 1 + Math.min(0.35, distLeft / 350); // Looks larger while higher in the air
+
+      ctx.save();
+      ctx.translate(fc.x, fc.y);
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = '#b45309';
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-fc.w / 2, -fc.h / 2, fc.w, fc.h);
+      ctx.strokeRect(-fc.w / 2, -fc.h / 2, fc.w, fc.h);
+
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(-fc.w / 2 + 5, -fc.h / 2 + 5, fc.w - 10, fc.h - 10);
+      ctx.restore();
+    }
+
+    // 3. Overhead yellow bridge crane beam & trolley
+    for (const c of cranes) {
+      ctx.save();
+      // Horizontal yellow bridge girder spanning across the hall
+      ctx.fillStyle = 'rgba(234, 179, 8, 0.85)';
+      ctx.fillRect(18, c.y - 8, W - 36, 16);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(18, c.y - 8, W - 36, 16);
+
+      // Crane trolley centered over dropX
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(c.x - 18, c.y - 12, 36, 24);
+      ctx.strokeRect(c.x - 18, c.y - 12, 36, 24);
+
+      // Gripper claws (open after dropping crate)
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      const spread = c.hasDropped ? 18 : 10;
+      ctx.beginPath();
+      ctx.moveTo(c.x - 8, c.y + 12);
+      ctx.lineTo(c.x - spread, c.y + 24);
+      ctx.moveTo(c.x + 8, c.y + 12);
+      ctx.lineTo(c.x + spread, c.y + 24);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+ // Draw Long-Haired SPS Programmer on Mobile Commissioning Desk + Top Boss Bar
+  function drawProgrammerBoss() {
+    if (!boss) return;
+
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+
+    const w = boss.w;
+    const h = boss.h;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(-w / 2 + 5, -h / 2 + 8, w, h);
+
+    // 1. LONG-HAIRED PROGRAMMER BEHIND THE DESK
+    const sway = Math.sin(boss.hairPhase) * 2.5;
+    // Long flowing dark-brown hair (back layer)
+    ctx.fillStyle = '#3f2312';
+    ctx.beginPath();
+    ctx.moveTo(-14, -h / 2 - 14);
+    ctx.quadraticCurveTo(-20 + sway, -h / 2 + 6, -15 + sway, -h / 2 + 16);
+    ctx.lineTo(15 + sway, -h / 2 + 16);
+    ctx.quadraticCurveTo(20 + sway, -h / 2 + 6, 14, -h / 2 - 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Programmer shoulders (black hoodie / t-shirt)
+    ctx.fillStyle = boss.phase === 3 ? '#991b1b' : '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(-22, -h / 2 - 4, 44, 18, 6);
+    ctx.fill();
+
+    // Head & Headset
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath();
+    ctx.arc(0, -h / 2 - 11, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hair bangs & side strands framing the face
+    ctx.fillStyle = '#3f2312';
+    ctx.beginPath();
+    ctx.arc(0, -h / 2 - 13, 10.5, Math.PI, 0);
+    ctx.lineTo(13 + sway * 0.6, -h / 2 + 8);
+    ctx.lineTo(8, -h / 2 + 8);
+    ctx.lineTo(8, -h / 2 - 10);
+    ctx.lineTo(-8, -h / 2 - 10);
+    ctx.lineTo(-8, -h / 2 + 8);
+    ctx.lineTo(-13 + sway * 0.6, -h / 2 + 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Headset band & ear cups
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, -h / 2 - 12, 11, Math.PI, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(-12.5, -h / 2 - 14, 3.5, 7);
+    ctx.fillRect(9, -h / 2 - 14, 3.5, 7);
+
+    // 2. MOBILE INDUSTRIAL COMMISSIONING DESK (Schaltschrank-Rollwagen)
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2 + 10, w, h - 10, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Light-grey front cabinet doors
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(-w / 2 + 6, -h / 2 + 16, w / 2 - 10, h - 22);
+    ctx.fillRect(4, -h / 2 + 16, w / 2 - 10, h - 22);
+
+    // Blue Robamat accent trim
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(-w / 2 + 2, -h / 2 + 11, w - 4, 4);
+
+    // 3. MONITORS, LAPTOP & COFFEE MUG ON TOP OF DESK
+    // Left & Right Dual Monitors
+    [-34, 34].forEach(mx => {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(mx - 15, -h / 2 - 2, 30, 18);
+      // Screen content (red error screen in Phase 3, cyan code in Phase 1-2)
+      ctx.fillStyle = boss.phase === 3 ? '#ef4444' : '#0ea5e9';
+      ctx.fillRect(mx - 13, -h / 2, 26, 14);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(mx - 10, -h / 2 + 3, 16, 2);
+      ctx.fillRect(mx - 10, -h / 2 + 7, 20, 2);
+    });
+
+    // Center Laptop
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-13, -h / 2 + 1, 26, 15);
+    ctx.fillStyle = boss.phase === 3 ? '#fca5a5' : '#22d3ee';
+    ctx.fillRect(-11, -h / 2 + 3, 22, 11);
+
+    // Coffee Mug on right corner
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(w / 2 - 14, -h / 2 + 8, 7, 8);
+
+    // 4. PHASE 2 PROFINET DATA LASER BEAM
+    if (boss.phase === 2 && boss.beamActive) {
+      const bx = boss.beamOffsetX;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.fillRect(bx - 12, h / 2, 24, H);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(bx - 4, h / 2, 8, H);
+    }
+
+    ctx.restore();
+
+    // 5. TOP BOSS HEALTH BAR
+    const barW = Math.min(340, W - 40);
+    const barX = (W - barW) / 2;
+    const barY = 66;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillRect(barX - 4, barY - 16, barW + 8, 28);
+    ctx.strokeStyle = boss.phase === 3 ? '#ef4444' : '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(barX - 4, barY - 16, barW + 8, 28);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 10px Arial, sans-serif';
+    ctx.textAlign = 'left';
+    const title = boss.phase === 3
+      ? 'SPS-PROGRAMMIERER [PHASE 3: HARDWARE-ABRISS!]'
+      : `SPS-PROGRAMMIERER [PHASE ${boss.phase}]`;
+    ctx.fillText(title, barX, barY - 5);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(barX, barY, barW, 7);
+    ctx.fillStyle = boss.phase === 3 ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(barX, barY, barW * Math.max(0, boss.hp / boss.maxHp), 7);
+    ctx.restore();
+  }
+
+  function drawPowerups() {
+    for (const p of powerups) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      // Outer floating bubble
+      const grad = ctx.createRadialGradient(-6, -6, 3, 0, 0, p.r);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.75)');
+      grad.addColorStop(0.6, 'rgba(56, 189, 248, 0.32)');
+      grad.addColorStop(1, 'rgba(14, 165, 233, 0.65)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Icon inside bubble
+      if (p.kind === 'firerate') {
+        ctx.fillStyle = '#f8fafc';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 2);
+        ctx.lineTo(6, -5);
+        ctx.stroke();
+      } else if (p.kind === 'speed') {
+        ctx.fillStyle = '#facc15';
+        ctx.strokeStyle = '#854d0e';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(2, -11);
+        ctx.lineTo(-7, 1);
+        ctx.lineTo(-1, 1);
+        ctx.lineTo(-3, 11);
+        ctx.lineTo(7, -1);
+        ctx.lineTo(1, -1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'damage') {
+        ctx.fillStyle = '#f8fafc';
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-3, -11, 6, 15, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(0, 6, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(-1.5, -6, 3, 11);
+      } else if (p.kind === 'water') {
+        ctx.fillStyle = '#0284c7';
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.bezierCurveTo(8, 0, 8, 9, 0, 9);
+        ctx.bezierCurveTo(-8, 9, -8, 0, 0, -10);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'steam') {
+        ctx.fillStyle = '#f1f5f9';
+        ctx.beginPath();
+        ctx.arc(-4, 2, 5.5, 0, Math.PI * 2);
+        ctx.arc(4, 2, 5.5, 0, Math.PI * 2);
+        ctx.arc(0, -3, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'puddle') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 11, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'bubble') {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-3, -3, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+  function drawMobileJoystick() {
+    if (!joystick.active) return;
+
+    ctx.save();
+    // Outer base ring
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(joystick.originX, joystick.originY, joystick.maxRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Deadzone indicator
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.beginPath();
+    ctx.arc(joystick.originX, joystick.originY, joystick.deadzone, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Thumb knob
+    const knobX = joystick.originX + joystick.dx * joystick.maxRadius;
+    const knobY = joystick.originY + joystick.dy * joystick.maxRadius;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.75)';
+    ctx.beginPath();
+    ctx.arc(knobX, knobY, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function render() {
+    drawFloor();
+    drawPuddles();
+    drawObstacles();
+
+    // Depth sort enemies and player by Y coordinate
+    const renderList = [
+      { kind: 'player', y: player.y },
+      ...enemies.map(e => ({ kind: 'enemy', y: e.y, ref: e }))
+    ];
+    renderList.sort((a, b) => a.y - b.y);
+
+    for (const item of renderList) {
+      if (item.kind === 'player') {
+        drawPlayerTCU();
+      } else if (item.ref.type === 'worker') {
+        drawWorker(item.ref);
+      } else if (item.ref.type === 'forklift') {
+        drawForklift(item.ref);
+      } else if (item.ref.type === 'crucible') {
+      drawCrucibleTransporter(item.ref);
+      }
+    }
+
+    drawProjectiles();
+
+
+  // Draw enemy projectiles (wrenches, molten slag & binary code)
+    for (const ep of enemyProjectiles) {
+      if (ep.type === 'slag') {
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, ep.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, ep.r * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (ep.type === 'code') {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, ep.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ep.bit || '1', ep.x, ep.y + 0.5);
+      } else {
+        drawWrenchShape(ep.x, ep.y, ep.rot, 1.0);
+      }
+    }
+
+    drawPowerups();
+
+    drawCranesAndFallingCrates();
+
+    drawProgrammerBoss();
+
+    // Draw particles
+    for (const pt of particles) {
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    drawMobileJoystick();
+  }
+
+  function loop(now) {
+    if (!running) return;
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Initial background render
+  initFloor();
+  render();
+})();
+</script>
+</body>
+</html>
