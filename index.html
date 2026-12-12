@@ -753,7 +753,7 @@
             growRate: (isHot ? 36 : 26) * sizeMult,
             life: 0.72,
             maxLife: 0.72,
-            dmg: 18 * dmgMult,
+            dmg: 4 * dmgMult,
             isHot
           });
         }
@@ -827,8 +827,8 @@
       y: -70,
       w: 52,
       h: 74,
-      hp: 110,
-      maxHp: 110,
+      hp: 150,
+      maxHp: 150,
       state: 'positioning',
       timer: 0,
       wheelAngle: 0
@@ -907,7 +907,7 @@
   }
 
   function dropBubblePickup(x, y) {
-    const isWeaponDrop = Math.random() < 0.45;
+    const isWeaponDrop = Math.random() < 0.35;
     let kind;
     if (isWeaponDrop) {
       const others = ['water', 'steam', 'puddle', 'bubble'].filter(w => w !== player.weapon);
@@ -1013,10 +1013,12 @@
         workerSpawnTimer = Math.max(1.2, 2.5 - score * 0.00025);
       }
 
-      forkliftSpawnTimer -= dt;
-      if (forkliftSpawnTimer <= 0) {
-        spawnForklift();
-        forkliftSpawnTimer = Math.max(2.6, 5.2 - score * 0.0003);
+      if (elapsedTime >= 30) {
+        forkliftSpawnTimer -= dt;
+        if (forkliftSpawnTimer <= 0) {
+          spawnForklift();
+          forkliftSpawnTimer = Math.max(2.6, 5.2 - score * 0.0003);
+        }
       }
     }
 
@@ -1143,13 +1145,29 @@
       const e = enemies[i];
 
       let slowMult = 1.0;
+      let inPuddle = false;
+      let activePuddle = null;
+
       for (const pud of puddles) {
         const dx = (e.x - pud.x) / pud.rx;
         const dy = (e.y - pud.y) / pud.ry;
         if (dx * dx + dy * dy <= 1.15) {
           slowMult = 0.45;
-          e.hp -= pud.dmg * dt;
+          inPuddle = true;
+          activePuddle = pud;
+          break;
         }
+      }
+
+      if (inPuddle && activePuddle) {
+        e.puddleTickTimer = (e.puddleTickTimer || 0) - dt;
+        if (e.puddleTickTimer <= 0) {
+          e.puddleTickTimer = 0.5; // Alle 0,5 Sekunden ein Schadens-Tick
+          e.hp -= activePuddle.dmg * 0.5; // Halber Sekundenschaden pro 0,5s-Tick
+          spawnBurst(e.x, e.y, '#e0f2fe', 4); // Kurzer Dampf-Effekt beim Tick
+        }
+      } else {
+        e.puddleTickTimer = 0; // Sofortiger erster Tick beim Betreten
       }
 
       if (e.type === 'worker') {
